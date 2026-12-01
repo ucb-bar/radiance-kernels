@@ -40,6 +40,21 @@ The nightly RTL is:
 | `mx.h` | MxGemmini commands: loads, loops, scale memory, requantizer, stores |
 | `verify.h` | GPU-side comparison of a result tensor with a golden |
 
+### Optional build flags
+
+All default to 0; a kernel that sets none of them builds exactly as before.  Define each one for
+both halves of the kernel (device and host), because the host reads and clears the slots the
+device writes for them (slot numbers in `pb.h`).
+
+| Flag | Effect |
+|---|---|
+| `NIGHTLY_INSTRET=1` | every core also stamps `minstret` beside START/END; the host prints instructions and IPC per core |
+| `NIGHTLY_ROBUST_GMEM_END=1` | stricter epilogue: retire every warp's store queue, evict L0d and L1 by capacity (three passes), then publish END. The drain is part of the timed interval |
+| `NIGHTLY_ROBUST_SERIAL_FENCE=1` | with the above, fence one warp at a time through a printBuf epoch instead of all at once |
+| `NIGHTLY_ROBUST_SPIN_UNTIL_RESET=1` | with the above, spin after END instead of returning, so `finished` (and its L0d flush) never races the host's readback; the host soft-resets the GPU once every END is in. Not for cyclotron, which has no reset MMIO |
+
+The HPC kernels (`kernels/hpc`) build with `NIGHTLY_INSTRET=1` and all three robust flags.
+
 ## Build and run
 
 1. Use the muon LLVM toolchain with the stack word stride (`llvm/llvm-muon`).

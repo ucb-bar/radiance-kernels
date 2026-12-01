@@ -78,6 +78,10 @@ static inline void nightly_host_launch(uint32_t n_clusters, uint32_t arg = 0) {
     for (uint32_t c = 0; c < NIGHTLY_CORES_PER_CLUSTER; c++) {
       nightly_pb_write(cl, NIGHTLY_PB_END + c, 0);
       nightly_pb_write(cl, NIGHTLY_PB_START + c, 0);
+#if NIGHTLY_INSTRET
+      nightly_pb_write(cl, NIGHTLY_PB_INSTRET_END + c, 0);
+      nightly_pb_write(cl, NIGHTLY_PB_INSTRET_START + c, 0);
+#endif
     }
     nightly_pb_write(cl, NIGHTLY_PB_STATUS, 0);
     nightly_pb_write(cl, NIGHTLY_PB_ARG, arg);
@@ -108,10 +112,38 @@ static inline int nightly_host_wait(uint32_t n_clusters, uint64_t max_polls = 50
     for (uint32_t cl = 0; cl < n_clusters; cl++)
       for (uint32_t c = 0; c < NIGHTLY_CORES_PER_CLUSTER; c++)
         done += nightly_pb_read(cl, NIGHTLY_PB_END + c) != 0;
-    if (done == n_clusters * NIGHTLY_CORES_PER_CLUSTER) return 1;
+    if (done == n_clusters * NIGHTLY_CORES_PER_CLUSTER) {
+#if defined(NIGHTLY_ROBUST_SPIN_UNTIL_RESET) && NIGHTLY_ROBUST_SPIN_UNTIL_RESET
+      /* The device spins after END (nightly/device.h) so the tile never raises `finished` while we
+       * read.  Reset retires those warps without touching DRAM. */
+      *(volatile uint32_t *)NIGHTLY_HOST_GPU_RESET = 1u;
+      asm volatile("fence" ::: "memory");
+#endif
+      return 1;
+    }
   }
   return 0;
 }
+
+#if NIGHTLY_INSTRET
+/* One `instret` line per core (nightly/device.h NIGHTLY_INSTRET).  The stamps are the low 32 bits
+ * of the counters, so end - begin is right across one wrap, like the cycle stamps.  A separate
+ * line, so the `cluster N core M:` rows keep their shape. */
+static inline void nightly_report_core_instret(uint32_t cluster, uint32_t core,
+                                               uint32_t cycles) {
+  const uint32_t ib = nightly_pb_read(cluster, NIGHTLY_PB_INSTRET_START + core);
+  const uint32_t ie = nightly_pb_read(cluster, NIGHTLY_PB_INSTRET_END + core);
+  const uint32_t n = ie - ib;
+  const uint64_t ipc_x1000 = cycles ? ((uint64_t)n * 1000ull) / (uint64_t)cycles : 0ull;
+  nh_puts("instret cluster="); nh_putu(cluster); nh_puts(" core="); nh_putu(core);
+  nh_puts(" instructions_begin="); nh_putu(ib);
+  nh_puts(" instructions_end="); nh_putu(ie);
+  nh_puts(" instructions="); nh_putu(n);
+  nh_puts(" cycles="); nh_putu(cycles);
+  nh_puts(" ipc_x1000="); nh_putu(ipc_x1000);
+  nh_puts("\n");
+}
+#endif
 
 /* Kernel cycles = latest END - earliest START over all cores (GPU mcycle, 500 MHz). */
 static inline uint32_t nightly_host_report(uint32_t n_clusters) {
@@ -127,6 +159,13 @@ static inline uint32_t nightly_host_report(uint32_t n_clusters) {
       nh_puts(" cycles="); nh_putu(e - s); nh_puts("\n");
     }
   }
+#if NIGHTLY_INSTRET
+  for (uint32_t cl = 0; cl < n_clusters; cl++)
+    for (uint32_t c = 0; c < NIGHTLY_CORES_PER_CLUSTER; c++)
+      nightly_report_core_instret(cl, c,
+          nightly_pb_read(cl, NIGHTLY_PB_END + c) -
+          nightly_pb_read(cl, NIGHTLY_PB_START + c));
+#endif
   const uint32_t cyc = t1 - t0;
   nh_puts("kernel_cycles="); nh_putu(cyc); nh_puts("\n");
   nh_flush();
@@ -143,6 +182,65 @@ static inline void nightly_host_phases(uint32_t cluster, uint32_t n) {
 static inline uint64_t nightly_util_bp(uint64_t useful_ops, uint64_t peak_per_cycle, uint64_t cycles) {
   if (!cycles) return 0;
   return (useful_ops * 10000ull) / (peak_per_cycle * cycles);
+}
+
+/* ---- operation counts ---------------------------------------------------------------------
+ *
+ * Host-only helpers for kernels that report how much work they did, one key=value per line:
+ *
+ *   useful_ops          operations of the workload the kernel was built for, computed by host.cpp
+ *                       from the same generated config the device was compiled with (not a
+ *                       hardware counter: the RTL has no compute counter)
+ *   executed_ops        operations the kernel's partitioning actually executes, including halo
+ *                       recomputation and padding; equal to useful_ops, with
+ *                       executed_ops_distinguished=0, when the kernel cannot tell them apart
+ *   peak_ops_per_cycle  the datapath ceiling below
+ *   compute_util_bp     nightly_util_bp(useful_ops, peak, cycles), 0.01 % units
+ */
+
+/* RadianceConfigs.scala WithSIMTConfig(numLanes = 16), WithMuonCores(2, InCluster(n)) and
+ * 16 lanes per core, 2 cores per cluster. */
+#define NIGHTLY_SIMT_LANES_PER_CORE 16ull
+#define NIGHTLY_MUON_CORES_PER_CLUSTER 2ull
+
+/* Scalar SIMT ceiling: one issue per lane per cycle on every core (no divergence, no multi-cycle
+ * divide or square root). */
+static inline uint64_t nightly_peak_scalar_ops_per_cycle(uint64_t n_clusters) {
+  return n_clusters * NIGHTLY_MUON_CORES_PER_CLUSTER * NIGHTLY_SIMT_LANES_PER_CORE;
+}
+
+static inline void nightly_report_compute(const char *op_unit, const char *datapath,
+                                          uint64_t useful_ops, uint64_t executed_ops,
+                                          int executed_distinguished,
+                                          uint64_t peak_per_cycle, uint64_t cycles) {
+  nh_puts("compute_op_unit="); nh_puts(op_unit); nh_puts("\n");
+  nh_puts("compute_datapath="); nh_puts(datapath); nh_puts("\n");
+  nh_puts("useful_ops="); nh_putu(useful_ops); nh_puts("\n");
+  nh_puts("executed_ops="); nh_putu(executed_ops); nh_puts("\n");
+  nh_puts("executed_ops_distinguished="); nh_putu(executed_distinguished ? 1u : 0u); nh_puts("\n");
+  nh_puts("peak_ops_per_cycle="); nh_putu(peak_per_cycle); nh_puts("\n");
+  nh_puts("compute_util_bp="); nh_putu(nightly_util_bp(useful_ops, peak_per_cycle, cycles)); nh_puts("\n");
+  nh_puts("executed_util_bp="); nh_putu(nightly_util_bp(executed_ops, peak_per_cycle, cycles)); nh_puts("\n");
+  nh_puts("compute_window_cycles="); nh_putu(cycles); nh_puts("\n");
+  nh_flush();
+}
+
+/* The same, for a kernel on the scalar SIMT lanes. */
+static inline void nightly_report_compute_scalar(const char *op_unit, uint64_t useful_ops,
+                                                 uint64_t executed_ops,
+                                                 int executed_distinguished,
+                                                 uint64_t n_clusters, uint64_t cycles) {
+  nightly_report_compute(op_unit, "scalar-simt", useful_ops, executed_ops,
+                         executed_distinguished,
+                         nightly_peak_scalar_ops_per_cycle(n_clusters), cycles);
+}
+
+/* One launch of a host-sequenced multi-launch kernel. */
+static inline void nightly_report_launch(uint32_t index, uint64_t cycles, uint64_t useful_ops,
+                                         uint64_t executed_ops) {
+  nh_puts("launch_"); nh_putu(index); nh_puts("_cycles="); nh_putu(cycles); nh_puts("\n");
+  nh_puts("launch_"); nh_putu(index); nh_puts("_useful_ops="); nh_putu(useful_ops); nh_puts("\n");
+  nh_puts("launch_"); nh_putu(index); nh_puts("_executed_ops="); nh_putu(executed_ops); nh_puts("\n");
 }
 
 /* ---- bf16 comparison (integer-only) ----------------------------------------------------- */
