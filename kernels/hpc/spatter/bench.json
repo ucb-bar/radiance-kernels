@@ -1,0 +1,3 @@
+[
+  {"name":"bench-gather","kernel":"Gather","pattern":"UNIFORM:8:2:NR","count":131072}
+]
