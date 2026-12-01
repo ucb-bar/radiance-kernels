@@ -1,7 +1,7 @@
 # HPC kernels
 
-Scalar SIMT ports of HPC benchmarks for the nightly Radiance RTL (`lib/include/nightly`). They
-run on the Muon cores only (no Gemmini, no vector unit) and
+Scalar SIMT ports of HPC benchmarks for the nightly Radiance RTL (`lib/include/nightly`), plus
+a pointer-chase latency probe. They run on the Muon cores only (no Gemmini, no vector unit) and
 check their own results on the host.
 
 | Kernel | Origin | What it is |
@@ -17,6 +17,7 @@ check their own results on the host.
 | [stencil3d](stencil3d) | Vortex | 27-point box stencil |
 | [stream](stream) | STREAM | Copy, Scale, Add, Triad (+ a destination-touch Copy) |
 | [stream_dot](stream_dot) | BabelStream | dot product with a shared-memory tree |
+| [pchase](pchase) | -- | dependent-load latency against footprint |
 
 ## Building
 
