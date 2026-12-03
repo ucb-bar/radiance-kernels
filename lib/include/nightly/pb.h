@@ -15,7 +15,15 @@
  *   7      CLUSTER   host -> GPU: NIGHTLY_CLUSTER_TAG | cluster index, written before LAUNCH (see
  *                    nightly_cluster_id: the cluster-ID CSR is 1 bit wide in the RTL)
  *   8..15  PHASE    GPU -> host: kernel-defined phase stamps (mcycle), cluster core 0
- *   16..63 free
+ *   16..26 VERIFY   GPU -> host: nightly/verify.h result block (NV_SLOT, NV_GO, NV_LOC_*)
+ *   28     FENCE_EPOCH    device only: warp-to-warp fence hand-off of the robust completion path
+ *                         (nightly/device.h, NIGHTLY_ROBUST_SERIAL_FENCE)
+ *   29, 30 INSTRET_START  GPU -> host: minstret at kernel start, per core (NIGHTLY_INSTRET)
+ *   31, 32 INSTRET_END    GPU -> host: minstret beside the END stamp, per core (NIGHTLY_INSTRET)
+ *   48     HEARTBEAT kernel progress
+ * The slots marked with an option are used only when the kernel is built with that option; a
+ * kernel that leaves the option off may use them for its own results.  Everything else in
+ * 16..63 is free for kernel-defined use.
  */
 #ifndef NIGHTLY_PB_H
 #define NIGHTLY_PB_H
@@ -32,9 +40,20 @@
 #define NIGHTLY_PB_STATUS  6u
 #define NIGHTLY_PB_CLUSTER 7u
 #define NIGHTLY_PB_PHASE   8u   /* + phase index, 0..7 */
+/* Optional slots, each used only when its build option is on (see the map above).  They sit above
+ * nightly/verify.h's block, so a kernel may combine any of them with the GPU-side verify. */
+#define NIGHTLY_PB_FENCE_EPOCH   28u
+#define NIGHTLY_PB_INSTRET_START 29u  /* + core */
+#define NIGHTLY_PB_INSTRET_END   31u  /* + core */
 #define NIGHTLY_PB_HEARTBEAT 48u /* kernel progress value, printed by the host while it waits */
 
 #define NIGHTLY_LAUNCH_MAGIC 0x6E1A0C11u
 #define NIGHTLY_CLUSTER_TAG  0xC1D00000u   /* | cluster index in the low 16 bits */
+
+/* Build options shared by both halves of a kernel.  The host must be compiled with the same values
+ * as the device, because it reads (and clears) the slots the device writes for them. */
+#ifndef NIGHTLY_INSTRET
+#define NIGHTLY_INSTRET 0       /* per-core minstret stamps beside START/END */
+#endif
 
 #endif

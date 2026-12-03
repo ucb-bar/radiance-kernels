@@ -61,4 +61,12 @@ blob gemv_batched_fp8_m64           fp8  64 128 2048 gemv
 blob gemv_batched_fp8_m128          fp8 128 128 2048 gemv
 blob gemv_batched_fp4_m128          fp4 128 128 2048 gemv
 
+# --- HPC kernels (kernels/hpc): data.S + generated/ at the default preset and smoke size ---
+# (`make PRESET=... HPC_SIZE=...` in a kernel regenerates for another build).
+for d in "$K"/hpc/*/; do
+  [ -f "$d/gen_data.py" ] || continue
+  echo "[regen] hpc/$(basename "$d")"
+  make -s -C "$d" data PYTHON="$PYTHON"
+done
+
 echo "[regen] done."

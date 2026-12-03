@@ -67,6 +67,10 @@ compiled cyclotron binary.
 ## Run Kernels
 
 Similar to the ISA tests, go to `kernels/<kernel_name>` and run `make`.
+
+The HPC benchmark ports under `kernels/hpc` (STREAM, Spatter, Rodinia, Parboil and Vortex
+kernels, and a pointer-chase latency probe) also take the target bitstream and a problem size;
+see [kernels/hpc/README.md](kernels/hpc/README.md).
 Use `*.elf` binaries for the `BINARY=` argument of the [Chipyard RTL
 simulations](https://chipyard.readthedocs.io/en/latest/Simulation/Software-RTL-Simulation.html).
 

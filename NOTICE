@@ -17,3 +17,7 @@ includes third-party code under the BSD 3-Clause License:
   Copyright (c) The Regents of the University of California. BSD 3-Clause License.
   lib/golden/mx_fp_math.h reuses Spike's MX floating-point primitives (via the
   gemmini spike extension), and lib/golden/mx_golden.cpp is built on them.
+
+The kernels under kernels/hpc are independent ports that follow the algorithms and input
+conventions of STREAM, BabelStream, Rodinia, Parboil, Spatter and the Vortex GPGPU test suite
+(https://github.com/vortexgpgpu/vortex).
